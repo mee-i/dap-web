@@ -1,46 +1,112 @@
-import { useEffect, useRef, useState } from 'react'
-import { Trash2, ChevronDown, ChevronRight, CornerDownLeft } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  Trash2,
+  ChevronDown,
+  ChevronRight,
+  CornerDownLeft,
+  ArrowDown,
+  FlaskConical,
+} from 'lucide-react'
 import type { TranslationDict } from '../i18n'
 import type { ConsoleEntry, ExecutionMetrics } from '../hooks/useDapEngine'
+import type { SessionStatus } from '../worker/types'
+import type { TestCase } from './FileTabBar'
 
 interface ConsolePanelProps {
   t: TranslationDict
+  status: SessionStatus
   entries: ConsoleEntry[]
   inputMode: 'token' | 'line' | null
   stdinPreFill: string
+  testCases: TestCase[]
   onStdinPreFillChange: (val: string) => void
   onSendInteractiveInput: (val: string) => void
   onClear: () => void
+  onOpenTestCases?: () => void
   metrics: ExecutionMetrics | null
 }
 
 export function ConsolePanel({
   t,
+  status,
   entries,
   inputMode,
   stdinPreFill,
+  testCases,
   onStdinPreFillChange,
   onSendInteractiveInput,
   onClear,
+  onOpenTestCases,
   metrics,
 }: ConsolePanelProps) {
   const [liveInput, setLiveInput] = useState('')
   const [inputHistory, setInputHistory] = useState<string[]>([])
   const [historyIdx, setHistoryIdx] = useState<number>(-1)
   const [showPreFill, setShowPreFill] = useState(false)
-  const outputEndRef = useRef<HTMLDivElement | null>(null)
-  const inputRef = useRef<HTMLInputElement | null>(null)
+  const [showScrollBottom, setShowScrollBottom] = useState(false)
 
+  const terminalScrollRef = useRef<HTMLDivElement | null>(null)
+  const inputRef = useRef<HTMLInputElement | null>(null)
+  const isAtBottomRef = useRef(true)
+  const prevInputModeRef = useRef<'token' | 'line' | null>(null)
+
+  const isSessionActive =
+    status === 'running' || status === 'waiting_input' || inputMode !== null
+
+  const scrollTerminalToBottom = useCallback(() => {
+    const el = terminalScrollRef.current
+    if (!el) return
+    el.scrollTop = el.scrollHeight
+    isAtBottomRef.current = true
+    setShowScrollBottom(false)
+  }, [])
+
+  // Local container-only auto-scroll (never calls scrollIntoView so outer mobile viewport never resets/jumps)
   useEffect(() => {
-    outputEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    if (entries.length === 0) {
+      isAtBottomRef.current = true
+      setShowScrollBottom(false)
+      return
+    }
+    if (!isAtBottomRef.current) return
+    const raf = window.requestAnimationFrame(() => {
+      const el = terminalScrollRef.current
+      if (el) {
+        el.scrollTop = el.scrollHeight
+      }
+    })
+    return () => window.cancelAnimationFrame(raf)
   }, [entries, inputMode])
 
+  // Focus input ONLY when transitioning into waiting_input, using preventScroll so mobile page never jumps
   useEffect(() => {
-    if (inputMode) {
-      const id = window.setTimeout(() => inputRef.current?.focus(), 20)
-      return () => window.clearTimeout(id)
+    const prev = prevInputModeRef.current
+    prevInputModeRef.current = inputMode
+
+    if (inputMode && !prev) {
+      const el = terminalScrollRef.current
+      if (el && isAtBottomRef.current) {
+        el.scrollTop = el.scrollHeight
+      }
+      const inp = inputRef.current
+      if (inp && document.activeElement !== inp) {
+        try {
+          inp.focus({ preventScroll: true })
+        } catch {
+          inp.focus()
+        }
+      }
     }
-  }, [inputMode, entries.length])
+  }, [inputMode])
+
+  const handleTerminalScroll = () => {
+    const el = terminalScrollRef.current
+    if (!el) return
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    const atBottom = distanceFromBottom <= 36
+    isAtBottomRef.current = atBottom
+    setShowScrollBottom(!atBottom && entries.length > 0)
+  }
 
   const submitCurrentInput = () => {
     if (!inputMode) return
@@ -50,7 +116,17 @@ export function ConsolePanel({
     }
     setHistoryIdx(-1)
     setLiveInput('')
+    isAtBottomRef.current = true
     onSendInteractiveInput(valueToSend)
+    // Keep input focused without scrolling outer page so mobile keyboard stays open for consecutive read() calls
+    const inp = inputRef.current
+    if (inp) {
+      try {
+        inp.focus({ preventScroll: true })
+      } catch {
+        inp.focus()
+      }
+    }
   }
 
   const handleSubmit = (e: React.SyntheticEvent<HTMLFormElement>) => {
@@ -79,8 +155,12 @@ export function ConsolePanel({
 
   const handleTerminalClick = () => {
     const sel = window.getSelection()?.toString()
-    if (!sel && inputMode) {
-      inputRef.current?.focus()
+    if (!sel && inputMode && inputRef.current) {
+      try {
+        inputRef.current.focus({ preventScroll: true })
+      } catch {
+        inputRef.current.focus()
+      }
     }
   }
 
@@ -128,73 +208,139 @@ export function ConsolePanel({
       {/* Optional pre-filled stdin drawer */}
       {showPreFill && (
         <div className="border-b border-[#E3E8EE] bg-white p-2 dark:border-white/10 dark:bg-[#0A2540]">
+          {testCases.length > 0 && (
+            <div className="mb-1.5 flex flex-wrap items-center gap-1">
+              <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[#697386] dark:text-[#7C93AB]">
+                <FlaskConical className="h-3 w-3" />
+                {t.tcQuickLoad}:
+              </span>
+              {testCases.map((tc) => {
+                const isActive = stdinPreFill === tc.input
+                return (
+                  <button
+                    key={tc.id}
+                    type="button"
+                    onClick={() => onStdinPreFillChange(tc.input)}
+                    className={`rounded border px-1.5 py-0.5 font-mono text-[10px] transition ${
+                      isActive
+                        ? 'border-[#635BFF] bg-[#635BFF]/10 font-semibold text-[#635BFF] dark:bg-[#635BFF]/25 dark:text-[#80E9FF]'
+                        : 'border-[#E3E8EE] bg-[#F6F9FC] text-[#425466] hover:border-[#635BFF]/50 dark:border-white/15 dark:bg-[#06182C] dark:text-[#ADBDCC]'
+                    }`}
+                  >
+                    {tc.name}
+                  </button>
+                )
+              })}
+              {onOpenTestCases && (
+                <button
+                  type="button"
+                  onClick={onOpenTestCases}
+                  className="ml-auto text-[10px] font-medium text-[#635BFF] hover:underline dark:text-[#80E9FF]"
+                >
+                  {t.tcManageAll}
+                </button>
+              )}
+            </div>
+          )}
           <textarea
             value={stdinPreFill}
             onChange={(e) => onStdinPreFillChange(e.target.value)}
             rows={3}
             placeholder={t.stdinPlaceholder}
-            className="w-full resize-y rounded border border-[#E3E8EE] bg-[#F6F9FC] p-2 font-mono text-xs text-[#0A2540] outline-none focus:border-[#635BFF] dark:border-white/15 dark:bg-[#06182C] dark:text-white"
+            className="w-full resize-y rounded border border-[#E3E8EE] bg-[#F6F9FC] p-2 font-mono text-[16px] text-[#0A2540] outline-none focus:border-[#635BFF] sm:text-xs dark:border-white/15 dark:bg-[#06182C] dark:text-white"
           />
         </div>
       )}
 
       {/* Stripe Shell Deep Navy Terminal Surface */}
-      <div
-        onClick={handleTerminalClick}
-        className={`min-h-0 flex-1 overflow-auto bg-[#0A2540] p-3.5 font-mono text-[13px] leading-relaxed text-[#E6EDF3] dark:bg-[#06182C] ${
-          inputMode ? 'cursor-text' : ''
-        }`}
-      >
-        {entries.length === 0 && !inputMode ? (
-          <p className="text-xs text-[#7C93AB]">{t.consoleEmpty}</p>
-        ) : (
-          <div className="whitespace-pre-wrap break-words">
-            {entries.map((entry) => (
-              <span
-                key={entry.id}
-                className={
-                  entry.kind === 'error'
-                    ? 'my-1 block rounded border border-[#DF1B41]/30 bg-[#DF1B41]/10 px-2.5 py-1.5 text-[#FF8DA1]'
-                    : entry.kind === 'stdin'
-                      ? 'text-[#80E9FF]'
-                      : entry.kind === 'info'
-                        ? 'text-[#7C93AB]'
-                        : 'text-[#F6F9FC]'
-                }
-              >
-                {entry.text}
-              </span>
-            ))}
-          </div>
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[#0A2540] dark:bg-[#06182C]">
+        <div
+          ref={terminalScrollRef}
+          onScroll={handleTerminalScroll}
+          onClick={handleTerminalClick}
+          className={`min-h-0 flex-1 overflow-y-auto overscroll-contain p-3.5 font-mono text-[13px] leading-relaxed text-[#E6EDF3] ${
+            inputMode ? 'cursor-text' : ''
+          }`}
+        >
+          {entries.length === 0 && !inputMode ? (
+            <p className="text-xs text-[#7C93AB]">{t.consoleEmpty}</p>
+          ) : (
+            <div className="whitespace-pre-wrap break-words">
+              {entries.map((entry) => (
+                <span
+                  key={entry.id}
+                  className={
+                    entry.kind === 'error'
+                      ? 'my-1 block rounded border border-[#DF1B41]/30 bg-[#DF1B41]/10 px-2.5 py-1.5 text-[#FF8DA1]'
+                      : entry.kind === 'stdin'
+                        ? 'text-[#80E9FF]'
+                        : entry.kind === 'info'
+                          ? 'text-[#7C93AB]'
+                          : 'text-[#F6F9FC]'
+                  }
+                >
+                  {entry.text}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Floating Jump-to-Bottom pill when user scrolls up */}
+        {showScrollBottom && (
+          <button
+            type="button"
+            onClick={scrollTerminalToBottom}
+            className="absolute right-3 bottom-14 z-10 inline-flex items-center gap-1 rounded-full border border-white/15 bg-[#0D2B4A]/95 px-2.5 py-1 text-[11px] font-medium text-[#80E9FF] shadow-md backdrop-blur transition hover:bg-[#133A63]"
+          >
+            <ArrowDown className="h-3 w-3" />
+            <span>{t.consoleScrollBottom}</span>
+          </button>
         )}
 
-        {/* Inline live terminal prompt */}
-        {inputMode && (
-          <form onSubmit={handleSubmit} className="mt-1.5 flex items-center gap-2">
-            <span className="select-none font-semibold text-[#80E9FF]">❯</span>
+        {/* Docked persistent terminal input bar — stays mounted during active sessions so mobile keyboard never dismisses or resets page scroll */}
+        {isSessionActive && (
+          <form
+            onSubmit={handleSubmit}
+            className={`pb-safe flex items-center gap-2 border-t px-3 py-2 transition ${
+              inputMode
+                ? 'border-[#80E9FF]/35 bg-[#0D2B4A]'
+                : 'border-white/10 bg-[#081F36] opacity-75'
+            }`}
+          >
+            <span
+              className={`select-none font-mono font-semibold ${
+                inputMode ? 'text-[#80E9FF]' : 'text-[#7C93AB]'
+              }`}
+            >
+              ❯
+            </span>
             <input
               ref={inputRef}
               type="text"
               value={liveInput}
               onChange={(e) => setLiveInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder={t.stdinInputPlaceholder}
+              placeholder={inputMode ? t.stdinInputPlaceholder : t.stdinWaitingSession}
               autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="off"
               spellCheck={false}
-              className="min-w-0 flex-1 bg-transparent font-mono text-[13px] text-white caret-[#80E9FF] outline-none placeholder:text-[#7C93AB]/70"
+              enterKeyHint="send"
+              className="min-w-0 flex-1 bg-transparent font-mono text-[16px] text-white caret-[#80E9FF] outline-none placeholder:text-[#7C93AB]/70 sm:text-[13px]"
             />
             <button
               type="submit"
+              disabled={!inputMode}
+              onMouseDown={(e) => e.preventDefault()}
               title={t.stdinSend}
-              className="inline-flex shrink-0 items-center gap-1 rounded border border-white/15 bg-white/10 px-2 py-0.5 text-[11px] font-medium text-white transition hover:bg-white/20"
+              className="inline-flex shrink-0 items-center gap-1 rounded border border-white/15 bg-white/10 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-white/20 disabled:opacity-40"
             >
               <CornerDownLeft className="h-3 w-3" />
               <span>Enter</span>
             </button>
           </form>
         )}
-
-        <div ref={outputEndRef} />
       </div>
     </div>
   )

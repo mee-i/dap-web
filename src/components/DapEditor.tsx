@@ -13,21 +13,67 @@ import {
   drawSelection,
   placeholder as cmPlaceholder,
 } from '@codemirror/view'
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
+import {
+  defaultKeymap,
+  history,
+  historyKeymap,
+  indentWithTab,
+  indentMore,
+  indentLess,
+  undo,
+  redo,
+  cursorCharLeft,
+  cursorCharRight,
+  cursorLineUp,
+  cursorLineDown,
+  cursorLineBoundaryBackward,
+  cursorLineBoundaryForward,
+  cursorPageUp,
+  cursorPageDown,
+  selectCharLeft,
+  selectCharRight,
+  selectLineUp,
+  selectLineDown,
+  selectLineBoundaryBackward,
+  selectLineBoundaryForward,
+  selectPageUp,
+  selectPageDown,
+} from '@codemirror/commands'
 import { syntaxHighlighting, HighlightStyle, indentOnInput, bracketMatching } from '@codemirror/language'
 import {
   autocompletion,
   closeBrackets,
   closeBracketsKeymap,
   completionKeymap,
+  startCompletion,
+  closeCompletion,
 } from '@codemirror/autocomplete'
 import { tags } from '@lezer/highlight'
 import { dapLanguage } from './dapLanguage'
 import { dapCompletionSource } from './dapAutocomplete'
 import type { DiagnosticDTO } from '../worker/types'
 
+export type EditorKeyAction =
+  | 'tab'
+  | 'shiftTab'
+  | 'left'
+  | 'right'
+  | 'up'
+  | 'down'
+  | 'home'
+  | 'end'
+  | 'pageUp'
+  | 'pageDown'
+  | 'undo'
+  | 'redo'
+  | 'autocomplete'
+  | 'escape'
+
 export interface DapEditorHandle {
   jumpTo: (line: number, col?: number) => void
+  execAction: (action: EditorKeyAction, select?: boolean) => void
+  insertText: (text: string, cursorOffset?: number) => void
+  focus: () => void
 }
 
 interface DapEditorProps {
@@ -38,6 +84,8 @@ interface DapEditorProps {
   activeLine: number | null
   diagnostics: DiagnosticDTO[]
   theme: 'dark' | 'light'
+  wordWrap?: boolean
+  fontSize?: number
   placeholderText?: string
   onCursorChange?: (line: number, col: number) => void
 }
@@ -287,6 +335,8 @@ export const DapEditor = forwardRef<DapEditorHandle, DapEditorProps>(function Da
     activeLine,
     diagnostics,
     theme,
+    wordWrap = false,
+    fontSize = 13,
     placeholderText = '',
     onCursorChange,
   },
@@ -297,6 +347,8 @@ export const DapEditor = forwardRef<DapEditorHandle, DapEditorProps>(function Da
   const themeCompartmentRef = useRef(new Compartment())
   const highlightCompartmentRef = useRef(new Compartment())
   const placeholderCompartmentRef = useRef(new Compartment())
+  const wordWrapCompartmentRef = useRef(new Compartment())
+  const fontSizeCompartmentRef = useRef(new Compartment())
   const onChangeRef = useRef(onChange)
   const onToggleBpRef = useRef(onToggleBreakpoint)
   const onCursorRef = useRef(onCursorChange)
@@ -314,9 +366,99 @@ export const DapEditor = forwardRef<DapEditorHandle, DapEditorProps>(function Da
       const pos = Math.min(lineInfo.from + Math.max(0, col - 1), lineInfo.to)
       view.dispatch({
         selection: { anchor: pos },
-        scrollIntoView: true,
+        effects: EditorView.scrollIntoView(pos, { y: 'nearest' }),
       })
       view.focus()
+    },
+
+    execAction(action: EditorKeyAction, select = false) {
+      const view = viewRef.current
+      if (!view) return
+      if (!view.hasFocus) {
+        view.focus()
+      }
+
+      switch (action) {
+        case 'tab': {
+          const sel = view.state.selection.main
+          if (sel.empty) {
+            // Insert 4 spaces at cursor (standard DAP indentation)
+            view.dispatch(
+              view.state.replaceSelection('    '),
+              { scrollIntoView: true },
+            )
+          } else {
+            indentMore(view)
+          }
+          break
+        }
+        case 'shiftTab':
+          indentLess(view)
+          break
+        case 'left':
+          ;(select ? selectCharLeft : cursorCharLeft)(view)
+          break
+        case 'right':
+          ;(select ? selectCharRight : cursorCharRight)(view)
+          break
+        case 'up':
+          ;(select ? selectLineUp : cursorLineUp)(view)
+          break
+        case 'down':
+          ;(select ? selectLineDown : cursorLineDown)(view)
+          break
+        case 'home':
+          ;(select ? selectLineBoundaryBackward : cursorLineBoundaryBackward)(view)
+          break
+        case 'end':
+          ;(select ? selectLineBoundaryForward : cursorLineBoundaryForward)(view)
+          break
+        case 'pageUp':
+          ;(select ? selectPageUp : cursorPageUp)(view)
+          break
+        case 'pageDown':
+          ;(select ? selectPageDown : cursorPageDown)(view)
+          break
+        case 'undo':
+          undo(view)
+          break
+        case 'redo':
+          redo(view)
+          break
+        case 'autocomplete':
+          startCompletion(view)
+          break
+        case 'escape':
+          if (!closeCompletion(view)) {
+            const head = view.state.selection.main.head
+            view.dispatch({ selection: { anchor: head } })
+          }
+          break
+      }
+
+      const head = view.state.selection.main.head
+      view.dispatch({
+        effects: EditorView.scrollIntoView(head, { y: 'nearest', x: 'nearest' }),
+      })
+    },
+
+    insertText(text: string, cursorOffset?: number) {
+      const view = viewRef.current
+      if (!view) return
+      if (!view.hasFocus) {
+        view.focus()
+      }
+      const { from, to } = view.state.selection.main
+      const nextCursor = cursorOffset !== undefined ? from + cursorOffset : from + text.length
+      view.dispatch({
+        changes: { from, to, insert: text },
+        selection: { anchor: nextCursor },
+        effects: EditorView.scrollIntoView(nextCursor, { y: 'nearest', x: 'nearest' }),
+      })
+    },
+
+    focus() {
+      viewRef.current?.focus()
     },
   }))
 
@@ -372,6 +514,10 @@ export const DapEditor = forwardRef<DapEditorHandle, DapEditorProps>(function Da
           ...completionKeymap,
           ...closeBracketsKeymap,
           indentWithTab,
+          { key: 'PageUp', run: cursorPageUp, shift: selectPageUp, preventDefault: true },
+          { key: 'PageDown', run: cursorPageDown, shift: selectPageDown, preventDefault: true },
+          { key: 'Home', run: cursorLineBoundaryBackward, shift: selectLineBoundaryBackward, preventDefault: true },
+          { key: 'End', run: cursorLineBoundaryForward, shift: selectLineBoundaryForward, preventDefault: true },
           ...defaultKeymap,
           ...historyKeymap,
         ]),
@@ -380,6 +526,10 @@ export const DapEditor = forwardRef<DapEditorHandle, DapEditorProps>(function Da
           syntaxHighlighting(theme === 'dark' ? darkHighlight : lightHighlight),
         ),
         placeholderCompartmentRef.current.of(cmPlaceholder(placeholderText)),
+        wordWrapCompartmentRef.current.of(wordWrap ? EditorView.lineWrapping : []),
+        fontSizeCompartmentRef.current.of(
+          EditorView.theme({ '&': { fontSize: `${fontSize}px` } }),
+        ),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
             onChangeRef.current(update.state.doc.toString())
@@ -438,6 +588,28 @@ export const DapEditor = forwardRef<DapEditorHandle, DapEditorProps>(function Da
     })
   }, [placeholderText])
 
+  // Sync word wrap
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    view.dispatch({
+      effects: wordWrapCompartmentRef.current.reconfigure(
+        wordWrap ? EditorView.lineWrapping : [],
+      ),
+    })
+  }, [wordWrap])
+
+  // Sync font size
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    view.dispatch({
+      effects: fontSizeCompartmentRef.current.reconfigure(
+        EditorView.theme({ '&': { fontSize: `${fontSize}px` } }),
+      ),
+    })
+  }, [fontSize])
+
   // Sync breakpoints
   useEffect(() => {
     const view = viewRef.current
@@ -453,8 +625,7 @@ export const DapEditor = forwardRef<DapEditorHandle, DapEditorProps>(function Da
     if (activeLine !== null && activeLine >= 1 && activeLine <= view.state.doc.lines) {
       const lineInfo = view.state.doc.line(activeLine)
       view.dispatch({
-        effects,
-        scrollIntoView: true,
+        effects: [...effects, EditorView.scrollIntoView(lineInfo.from, { y: 'nearest' })],
         selection: { anchor: lineInfo.from },
       })
     } else {

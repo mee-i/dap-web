@@ -3,9 +3,10 @@
   "short_name": "DAP Web",
   "description": "Web IDE, Live Step-by-Step Debugger, Heap/Pointer Visualizer, dan Static/Runtime Analyzer untuk bahasa pseudocode DAP berbasis Go WebAssembly.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#020617",
-  "theme_color": "#0f172a",
+  "background_color": "#06182C",
+  "theme_color": "#0A2540",
   "lang": "id",
   "icons": [
     {

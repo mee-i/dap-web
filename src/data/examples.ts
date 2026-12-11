@@ -1,3 +1,9 @@
+export interface ExampleTestCase {
+  name: string
+  input: string
+  expectedOutput: string
+}
+
 export interface DapExample {
   id: string
   titleId: string
@@ -6,6 +12,7 @@ export interface DapExample {
   descriptionEn: string
   fileName: string
   defaultStdin?: string
+  defaultTestCases?: ExampleTestCase[]
   recommendedEngine?: 'interpreter' | 'vm'
   code: string
 }
@@ -411,6 +418,24 @@ endprogram`,
     descriptionEn: 'Reads numbers from stdin until sentinel -241231 (from examples/L8).',
     fileName: 'l8_where_is_mimin.dap',
     recommendedEngine: 'interpreter',
+    defaultStdin: '42\n15\n99\n7\n-241231',
+    defaultTestCases: [
+      {
+        name: 'Deret Normal',
+        input: '42\n15\n99\n7\n-241231',
+        expectedOutput: '7',
+      },
+      {
+        name: 'Langsung Sentinel',
+        input: '-241231',
+        expectedOutput: 'NONE',
+      },
+      {
+        name: 'Bilangan Negatif',
+        input: '10\n-50\n3\n-241231',
+        expectedOutput: '-50',
+      },
+    ],
     code: `{{ Contoh Latihan L8: Mencari nilai minimum hingga sentinel -241231 }}
 {{ Ketik angka satu per satu langsung di terminal (misal: 42, 15, 99, 7, lalu -241231) }}
 program WhereIsMimin

@@ -105,11 +105,28 @@
 
 .cm-scroller {
   overflow: auto !important;
+  overscroll-behavior: contain;
 }
 
 .cm-breakpoint-gutter {
   width: 20px;
   cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  .cm-breakpoint-gutter {
+    width: 28px;
+  }
+
+  .cm-breakpoint-dot {
+    width: 10px;
+    height: 10px;
+    margin-left: 8px;
+  }
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 .cm-breakpoint-dot {

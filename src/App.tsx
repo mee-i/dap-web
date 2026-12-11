@@ -1,21 +1,39 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertCircle } from 'lucide-react'
+import { AlertCircle, Keyboard, WrapText, Code2, TerminalSquare, Rows2 } from 'lucide-react'
 import { translations, type Language } from './i18n'
 import { DAP_EXAMPLES } from './data/examples'
 import { useDapEngine } from './hooks/useDapEngine'
+import { useTestCaseRunner } from './hooks/useTestCaseRunner'
 import { DapEditor, type DapEditorHandle } from './components/DapEditor'
+import { ExtraKeysBar } from './components/ExtraKeysBar'
 import { Toolbar } from './components/Toolbar'
 import { ConsolePanel } from './components/ConsolePanel'
+import { TestCasesPanel } from './components/TestCasesPanel'
+import { FlowchartPanel } from './components/FlowchartPanel'
 import { DebuggerPanel } from './components/DebuggerPanel'
 import { MemoryPanel } from './components/MemoryPanel'
 import { ASTView, BytecodeView, TokensView } from './components/AnalysisPanel'
 import { ErrorBoundary } from './components/ErrorBoundary'
-import { FileTabBar, type WorkspaceFile } from './components/FileTabBar'
+import { FileTabBar, type TestCase, type WorkspaceFile } from './components/FileTabBar'
 import type { ExecutionEngine } from './worker/types'
 
-type RightTab = 'console' | 'debugger' | 'memory' | 'tokens' | 'ast' | 'bytecode'
+type RightTab =
+  | 'console'
+  | 'testcases'
+  | 'flowchart'
+  | 'debugger'
+  | 'memory'
+  | 'tokens'
+  | 'ast'
+  | 'bytecode'
+
+type MobilePaneMode = 'editor' | 'output' | 'split'
 
 const WORKSPACE_STORAGE_KEY = 'dap-web-workspace-v1'
+const EXTRA_KEYS_STORAGE_KEY = 'dap-web-extra-keys'
+const WORD_WRAP_STORAGE_KEY = 'dap-web-word-wrap'
+const FONT_SIZE_STORAGE_KEY = 'dap-web-font-size'
+const MOBILE_PANE_STORAGE_KEY = 'dap-web-mobile-pane'
 
 interface PersistedWorkspace {
   version: 1
@@ -43,6 +61,10 @@ function createFileId(): string {
   return `file-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
 }
 
+function createTestCaseId(): string {
+  return `tc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+}
+
 function nextUntitledName(existingFiles: WorkspaceFile[]): string {
   const names = new Set(existingFiles.map((f) => f.name.toLowerCase()))
   if (!names.has('untitled.dap')) return 'untitled.dap'
@@ -59,6 +81,7 @@ function createDefaultWorkspace(): PersistedWorkspace {
     name: 'untitled.dap',
     code: '',
     stdin: '',
+    testCases: [],
     breakpoints: [],
     exampleId: null,
   }
@@ -79,16 +102,41 @@ function loadInitialWorkspace(): PersistedWorkspace {
     }
     const validFiles: WorkspaceFile[] = parsed.files
       .filter((f): f is WorkspaceFile => Boolean(f && typeof f.id === 'string' && typeof f.name === 'string'))
-      .map((f) => ({
-        id: f.id,
-        name: f.name.trim() || 'untitled.dap',
-        code: typeof f.code === 'string' ? f.code : '',
-        stdin: typeof f.stdin === 'string' ? f.stdin : '',
-        breakpoints: Array.isArray(f.breakpoints)
-          ? f.breakpoints.filter((n): n is number => typeof n === 'number' && n > 0)
-          : [],
-        exampleId: typeof f.exampleId === 'string' ? f.exampleId : null,
-      }))
+      .map((f) => {
+        const stdinStr = typeof f.stdin === 'string' ? f.stdin : ''
+        let testCases: TestCase[] = []
+        if (Array.isArray(f.testCases)) {
+          testCases = f.testCases
+            .filter((tc): tc is TestCase => Boolean(tc && typeof tc.id === 'string'))
+            .map((tc, i) => ({
+              id: tc.id,
+              name: typeof tc.name === 'string' ? tc.name : `Test Case ${i + 1}`,
+              input: typeof tc.input === 'string' ? tc.input : '',
+              expectedOutput: typeof tc.expectedOutput === 'string' ? tc.expectedOutput : '',
+            }))
+        } else if (stdinStr.trim().length > 0) {
+          testCases = [
+            {
+              id: createTestCaseId(),
+              name: 'Test Case 1',
+              input: stdinStr,
+              expectedOutput: '',
+            },
+          ]
+        }
+
+        return {
+          id: f.id,
+          name: f.name.trim() || 'untitled.dap',
+          code: typeof f.code === 'string' ? f.code : '',
+          stdin: stdinStr,
+          testCases,
+          breakpoints: Array.isArray(f.breakpoints)
+            ? f.breakpoints.filter((n): n is number => typeof n === 'number' && n > 0)
+            : [],
+          exampleId: typeof f.exampleId === 'string' ? f.exampleId : null,
+        }
+      })
 
     if (validFiles.length === 0) return createDefaultWorkspace()
 
@@ -119,6 +167,33 @@ function DapIdeApp() {
   const [engine, setEngine] = useState<ExecutionEngine>('interpreter')
   const [activeTab, setActiveTab] = useState<RightTab>('console')
   const [cursor, setCursor] = useState({ line: 1, col: 1 })
+  const [showExtraKeys, setShowExtraKeys] = useState<boolean>(() => {
+    const saved = safeGetStorage(EXTRA_KEYS_STORAGE_KEY)
+    if (saved === '1') return true
+    if (saved === '0') return false
+    if (typeof window !== 'undefined') {
+      return window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 1024
+    }
+    return false
+  })
+  const [wordWrap, setWordWrap] = useState<boolean>(() => {
+    const saved = safeGetStorage(WORD_WRAP_STORAGE_KEY)
+    if (saved === '1') return true
+    if (saved === '0') return false
+    if (typeof window !== 'undefined') {
+      return window.innerWidth < 768
+    }
+    return false
+  })
+  const [fontSize, setFontSize] = useState<number>(() => {
+    const saved = Number(safeGetStorage(FONT_SIZE_STORAGE_KEY))
+    return Number.isFinite(saved) && saved >= 11 && saved <= 18 ? saved : 13
+  })
+  const [mobilePane, setMobilePane] = useState<MobilePaneMode>(() => {
+    const saved = safeGetStorage(MOBILE_PANE_STORAGE_KEY)
+    if (saved === 'editor' || saved === 'output' || saved === 'split') return saved
+    return 'split'
+  })
 
   const editorRef = useRef<DapEditorHandle | null>(null)
   const workspaceRef = useRef(workspace)
@@ -132,8 +207,16 @@ function DapIdeApp() {
   const fileName = activeFile.name
   const code = activeFile.code
   const stdinPreFill = activeFile.stdin
+  const testCases = activeFile.testCases
   const breakpoints = activeFile.breakpoints
   const selectedExampleId = activeFile.exampleId ?? null
+
+  const {
+    results: testCaseResults,
+    isRunning: isRunningTestCases,
+    runCases: runTestCases,
+    stopAll: stopAllTestCases,
+  } = useTestCaseRunner()
 
   const {
     wasmReady,
@@ -191,6 +274,22 @@ function DapIdeApp() {
   }, [lang])
 
   useEffect(() => {
+    safeSetStorage(EXTRA_KEYS_STORAGE_KEY, showExtraKeys ? '1' : '0')
+  }, [showExtraKeys])
+
+  useEffect(() => {
+    safeSetStorage(WORD_WRAP_STORAGE_KEY, wordWrap ? '1' : '0')
+  }, [wordWrap])
+
+  useEffect(() => {
+    safeSetStorage(FONT_SIZE_STORAGE_KEY, String(fontSize))
+  }, [fontSize])
+
+  useEffect(() => {
+    safeSetStorage(MOBILE_PANE_STORAGE_KEY, mobilePane)
+  }, [mobilePane])
+
+  useEffect(() => {
     if (!wasmReady) return
     const timer = window.setTimeout(() => {
       analyze(code, fileName)
@@ -205,6 +304,7 @@ function DapIdeApp() {
   useEffect(() => {
     if (inputMode) {
       setActiveTab('console')
+      setMobilePane((cur) => (cur === 'editor' ? 'output' : cur))
     }
   }, [inputMode])
 
@@ -248,6 +348,7 @@ function DapIdeApp() {
         name: nextUntitledName(prev.files),
         code: '',
         stdin: '',
+        testCases: [],
         breakpoints: [],
         exampleId: null,
       }
@@ -294,6 +395,13 @@ function DapIdeApp() {
     const found = DAP_EXAMPLES.find((ex) => ex.id === id)
     if (!found) return
 
+    const seededTestCases: TestCase[] = (found.defaultTestCases ?? []).map((tc) => ({
+      id: createTestCaseId(),
+      name: tc.name,
+      input: tc.input,
+      expectedOutput: tc.expectedOutput,
+    }))
+
     setWorkspace((prev) => {
       const current = prev.files.find((f) => f.id === prev.activeFileId)
       if (current && current.code.trim().length === 0) {
@@ -306,6 +414,7 @@ function DapIdeApp() {
                   name: found.fileName,
                   code: found.code,
                   stdin: found.defaultStdin ?? '',
+                  testCases: seededTestCases,
                   breakpoints: [],
                   exampleId: found.id,
                 }
@@ -319,6 +428,7 @@ function DapIdeApp() {
         name: found.fileName,
         code: found.code,
         stdin: found.defaultStdin ?? '',
+        testCases: seededTestCases,
         breakpoints: [],
         exampleId: found.id,
       }
@@ -352,6 +462,7 @@ function DapIdeApp() {
         name,
         code: content,
         stdin: '',
+        testCases: [],
         breakpoints: [],
         exampleId: null,
       }
@@ -363,15 +474,92 @@ function DapIdeApp() {
     })
   }, [])
 
+  const handleAddTestCase = useCallback(() => {
+    updateActiveFile((f) => {
+      const nextNum = f.testCases.length + 1
+      const newCase: TestCase = {
+        id: createTestCaseId(),
+        name: `Test Case ${nextNum}`,
+        input: f.testCases.length === 0 && f.stdin.trim().length > 0 ? f.stdin : '',
+        expectedOutput: '',
+      }
+      return { ...f, testCases: [...f.testCases, newCase] }
+    })
+  }, [updateActiveFile])
+
+  const handleUpdateTestCase = useCallback(
+    (id: string, patch: Partial<Omit<TestCase, 'id'>>) => {
+      updateActiveFile((f) => ({
+        ...f,
+        testCases: f.testCases.map((tc) => (tc.id === id ? { ...tc, ...patch } : tc)),
+      }))
+    },
+    [updateActiveFile],
+  )
+
+  const handleDuplicateTestCase = useCallback(
+    (id: string) => {
+      updateActiveFile((f) => {
+        const idx = f.testCases.findIndex((tc) => tc.id === id)
+        if (idx === -1) return f
+        const orig = f.testCases[idx]
+        const copy: TestCase = {
+          id: createTestCaseId(),
+          name: `${orig.name} (copy)`,
+          input: orig.input,
+          expectedOutput: orig.expectedOutput,
+        }
+        const next = [...f.testCases]
+        next.splice(idx + 1, 0, copy)
+        return { ...f, testCases: next }
+      })
+    },
+    [updateActiveFile],
+  )
+
+  const handleDeleteTestCase = useCallback(
+    (id: string) => {
+      updateActiveFile((f) => ({
+        ...f,
+        testCases: f.testCases.filter((tc) => tc.id !== id),
+      }))
+    },
+    [updateActiveFile],
+  )
+
+  const handleRunTestCaseInConsole = useCallback(
+    (tc: TestCase) => {
+      if (code.trim().length === 0) return
+      handleStdinChange(tc.input)
+      setActiveTab('console')
+      setMobilePane((cur) => (cur === 'editor' ? 'output' : cur))
+      startSession(code, fileName, engine, 'run', breakpoints, tc.input)
+    },
+    [breakpoints, code, engine, fileName, handleStdinChange, startSession],
+  )
+
+  const handleDebugTestCase = useCallback(
+    (tc: TestCase) => {
+      if (code.trim().length === 0) return
+      handleStdinChange(tc.input)
+      setActiveTab('debugger')
+      setMobilePane((cur) => (cur === 'editor' ? 'output' : cur))
+      startSession(code, fileName, engine, 'debug', breakpoints, tc.input)
+    },
+    [breakpoints, code, engine, fileName, handleStdinChange, startSession],
+  )
+
   const handleRun = useCallback(() => {
     if (code.trim().length === 0) return
     setActiveTab('console')
+    setMobilePane((cur) => (cur === 'editor' ? 'output' : cur))
     startSession(code, fileName, engine, 'run', breakpoints, stdinPreFill)
   }, [breakpoints, code, engine, fileName, startSession, stdinPreFill])
 
   const handleDebug = useCallback(() => {
     if (code.trim().length === 0) return
     setActiveTab('debugger')
+    setMobilePane((cur) => (cur === 'editor' ? 'output' : cur))
     startSession(code, fileName, engine, 'debug', breakpoints, stdinPreFill)
   }, [breakpoints, code, engine, fileName, startSession, stdinPreFill])
 
@@ -441,6 +629,8 @@ function DapIdeApp() {
 
   const tabs: { id: RightTab; label: string; badge?: number }[] = [
     { id: 'console', label: t.tabConsole },
+    { id: 'testcases', label: t.tabTestCases, badge: testCases.length || undefined },
+    { id: 'flowchart', label: t.tabFlowchart },
     { id: 'debugger', label: t.tabDebugger },
     { id: 'memory', label: t.tabMemory, badge: activeHeap.length || undefined },
     { id: 'tokens', label: t.tabTokens, badge: analysis?.tokens?.length || undefined },
@@ -452,35 +642,92 @@ function DapIdeApp() {
     },
   ]
 
-  return (
-    <div className="flex min-h-screen flex-col bg-[#F6F9FC] text-[#0A2540] lg:h-screen lg:overflow-hidden dark:bg-[#06182C] dark:text-white">
-      <Toolbar
-        t={t}
-        lang={lang}
-        onToggleLang={() => setLang((l) => (l === 'id' ? 'en' : 'id'))}
-        theme={theme}
-        onToggleTheme={() => setTheme((th) => (th === 'dark' ? 'light' : 'dark'))}
-        wasmReady={wasmReady}
-        wasmVersion={wasmVersion}
-        wasmError={wasmError}
-        engine={engine}
-        onEngineChange={setEngine}
-        selectedExampleId={selectedExampleId}
-        onSelectExample={handleSelectExample}
-        onNewBlankFile={handleAddTab}
-        status={status}
-        hasCode={code.trim().length > 0}
-        onRun={handleRun}
-        onDebug={handleDebug}
-        onDebugCommand={sendDebugCommand}
-        onImportFile={handleImportFile}
-        onExportFile={handleExportFile}
-      />
+  const isSingleMobilePane = mobilePane !== 'split'
 
-      {/* Main Split Workspace — unclipped generous stacked panes on mobile, full-height 50/50 split on desktop */}
+  return (
+    <div
+      className={`flex flex-col bg-[#F6F9FC] text-[#0A2540] lg:h-[100dvh] lg:overflow-hidden dark:bg-[#06182C] dark:text-white ${
+        isSingleMobilePane ? 'h-[100dvh] overflow-hidden' : 'min-h-[100dvh]'
+      }`}
+    >
+      {/* Sticky Top Chrome on Mobile (Toolbar + Mobile View Switcher) */}
+      <div className="sticky top-0 z-30 shrink-0 lg:static">
+        <Toolbar
+          t={t}
+          lang={lang}
+          onToggleLang={() => setLang((l) => (l === 'id' ? 'en' : 'id'))}
+          theme={theme}
+          onToggleTheme={() => setTheme((th) => (th === 'dark' ? 'light' : 'dark'))}
+          wasmReady={wasmReady}
+          wasmVersion={wasmVersion}
+          wasmError={wasmError}
+          engine={engine}
+          onEngineChange={setEngine}
+          selectedExampleId={selectedExampleId}
+          onSelectExample={handleSelectExample}
+          onNewBlankFile={handleAddTab}
+          status={status}
+          hasCode={code.trim().length > 0}
+          onRun={handleRun}
+          onDebug={handleDebug}
+          onDebugCommand={sendDebugCommand}
+          onImportFile={handleImportFile}
+          onExportFile={handleExportFile}
+        />
+
+        {/* Mobile-only Workspace View Switcher: Editor / Output / Split */}
+        <div className="flex items-center justify-between gap-2 border-b border-[#E3E8EE] bg-[#F6F9FC] px-2.5 py-1 lg:hidden dark:border-white/10 dark:bg-[#06182C]">
+          <div className="grid flex-1 grid-cols-3 rounded border border-[#E3E8EE] bg-white p-0.5 text-[11px] font-medium dark:border-white/15 dark:bg-[#0A2540]">
+            {(
+              [
+                ['editor', t.mobileViewEditor, Code2],
+                ['output', t.mobileViewOutput, TerminalSquare],
+                ['split', t.mobileViewSplit, Rows2],
+              ] as const
+            ).map(([mode, label, Icon]) => {
+              const active = mobilePane === mode
+              const showOutputBadge =
+                mode === 'output' &&
+                (status === 'running' || status === 'waiting_input' || status === 'error')
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setMobilePane(mode)}
+                  className={`inline-flex items-center justify-center gap-1 rounded-[3px] py-1 transition ${
+                    active
+                      ? 'bg-[#635BFF] text-white shadow-xs'
+                      : 'text-[#425466] hover:text-[#0A2540] dark:text-[#ADBDCC] dark:hover:text-white'
+                  }`}
+                >
+                  <Icon className="h-3 w-3" />
+                  <span>{label}</span>
+                  {showOutputBadge && (
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        active ? 'bg-white' : statusMeta[status].dot
+                      }`}
+                    />
+                  )}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* Main Split Workspace — switchable full-screen or stacked on mobile, 50/50 split on desktop */}
       <main className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-[#E3E8EE] lg:grid-cols-12 lg:divide-x lg:divide-y-0 dark:divide-white/10">
-        {/* Left Pane: File Tabs + Code Editor + Diagnostics */}
-        <section className="flex h-[50vh] min-h-[320px] flex-col bg-white lg:col-span-6 lg:h-auto lg:min-h-0 dark:bg-[#06182C]">
+        {/* Left Pane: File Tabs + Code Editor + Extra Keys + Diagnostics */}
+        <section
+          className={`flex-col bg-white lg:col-span-6 lg:flex lg:h-auto lg:min-h-0 dark:bg-[#06182C] ${
+            mobilePane === 'output'
+              ? 'hidden'
+              : mobilePane === 'editor'
+                ? 'flex min-h-0 flex-1'
+                : 'flex h-[54dvh] min-h-[360px]'
+          }`}
+        >
           <FileTabBar
             t={t}
             files={workspace.files}
@@ -492,19 +739,69 @@ function DapIdeApp() {
           />
 
           {/* Crisp Editor Status Strip */}
-          <div className="flex items-center justify-between border-b border-[#E3E8EE] bg-white px-3 py-1 text-[11px] text-[#697386] dark:border-white/10 dark:bg-[#0A2540] dark:text-[#7C93AB]">
-            <div className="flex items-center gap-3">
-              <span className="inline-flex min-w-[96px] items-center gap-1.5 font-medium text-[#0A2540] dark:text-white">
+          <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-[#E3E8EE] bg-white px-2.5 py-1 text-[11px] text-[#697386] sm:px-3 dark:border-white/10 dark:bg-[#0A2540] dark:text-[#7C93AB]">
+            <div className="flex items-center gap-2.5">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[#0A2540] dark:text-white">
                 <span className={`h-1.5 w-1.5 rounded-full ${statusMeta[status].dot}`} />
                 {statusMeta[status].label}
               </span>
-              <span className="hidden sm:inline">{t.savedLocally}</span>
+              <span className="hidden md:inline">{t.savedLocally}</span>
             </div>
-            <div className="flex items-center gap-3 font-mono tabular-nums">
-              <span className="hidden sm:inline" title={t.breakpointHint}>
+            <div className="flex items-center gap-1.5 font-mono tabular-nums">
+              <span className="hidden md:inline" title={t.breakpointHint}>
                 {t.breakpointsCount(breakpoints.length)}
               </span>
-              <span>{t.lineCol(cursor.line, cursor.col)}</span>
+              <span className="text-[10px] sm:text-[11px]">{t.lineCol(cursor.line, cursor.col)}</span>
+
+              {/* Font Size A- / A+ */}
+              <div className="flex items-center overflow-hidden rounded border border-[#E3E8EE] bg-[#F6F9FC] dark:border-white/15 dark:bg-[#06182C]">
+                <button
+                  type="button"
+                  onClick={() => setFontSize((s) => Math.max(11, s - 1))}
+                  title={t.editorFontSmaller}
+                  className="px-1.5 py-0.5 text-[10px] font-semibold text-[#425466] hover:bg-white dark:text-[#ADBDCC] dark:hover:bg-white/10"
+                >
+                  A-
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFontSize((s) => Math.min(18, s + 1))}
+                  title={t.editorFontLarger}
+                  className="border-l border-[#E3E8EE] px-1.5 py-0.5 text-[10px] font-semibold text-[#425466] hover:bg-white dark:border-white/10 dark:text-[#ADBDCC] dark:hover:bg-white/10"
+                >
+                  A+
+                </button>
+              </div>
+
+              {/* Word Wrap Toggle */}
+              <button
+                type="button"
+                onClick={() => setWordWrap((w) => !w)}
+                title={t.editorWordWrap}
+                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-sans text-[10px] font-medium transition ${
+                  wordWrap
+                    ? 'border-[#635BFF] bg-[#635BFF]/10 text-[#635BFF] dark:bg-[#635BFF]/25 dark:text-[#80E9FF]'
+                    : 'border-[#E3E8EE] bg-[#F6F9FC] text-[#425466] hover:border-[#CBD5E1] dark:border-white/15 dark:bg-[#06182C] dark:text-[#ADBDCC]'
+                }`}
+              >
+                <WrapText className="h-3 w-3" />
+                <span className="hidden xl:inline">{t.editorWordWrap}</span>
+              </button>
+
+              {/* Extra Keys Toggle */}
+              <button
+                type="button"
+                onClick={() => setShowExtraKeys((v) => !v)}
+                title={t.extraKeysToggle}
+                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-sans text-[10px] font-medium transition ${
+                  showExtraKeys
+                    ? 'border-[#635BFF] bg-[#635BFF]/10 text-[#635BFF] dark:bg-[#635BFF]/25 dark:text-[#80E9FF]'
+                    : 'border-[#E3E8EE] bg-[#F6F9FC] text-[#425466] hover:border-[#CBD5E1] dark:border-white/15 dark:bg-[#06182C] dark:text-[#ADBDCC]'
+                }`}
+              >
+                <Keyboard className="h-3 w-3" />
+                <span className="hidden sm:inline">{t.extraKeysToggle}</span>
+              </button>
             </div>
           </div>
 
@@ -520,10 +817,21 @@ function DapIdeApp() {
               activeLine={snapshot?.line ?? null}
               diagnostics={allDiagnostics}
               theme={theme}
+              wordWrap={wordWrap}
+              fontSize={fontSize}
               placeholderText={t.editorPlaceholder}
               onCursorChange={(line, col) => setCursor({ line, col })}
             />
           </div>
+
+          {/* Mobile / Desktop Extra Keyboard Bar (Tab, Arrows, Home/End, PgUp/PgDn, DAP Symbols) */}
+          {showExtraKeys && (
+            <ExtraKeysBar
+              t={t}
+              onAction={(action, select) => editorRef.current?.execAction(action, select)}
+              onInsertText={(text, offset) => editorRef.current?.insertText(text, offset)}
+            />
+          )}
 
           {/* Live Diagnostics Strip */}
           {allDiagnostics.length > 0 && (
@@ -548,8 +856,16 @@ function DapIdeApp() {
           )}
         </section>
 
-        {/* Right Pane: Always generously sized on mobile (h-[48vh] min-h-[340px]) so terminal NEVER disappears */}
-        <section className="flex h-[48vh] min-h-[340px] flex-col bg-white lg:col-span-6 lg:h-auto lg:min-h-0 dark:bg-[#0A2540]">
+        {/* Right Pane: Switchable full-screen or stacked on mobile, 50% on desktop */}
+        <section
+          className={`flex-col bg-white lg:col-span-6 lg:flex lg:h-auto lg:min-h-0 dark:bg-[#0A2540] ${
+            mobilePane === 'editor'
+              ? 'hidden'
+              : mobilePane === 'output'
+                ? 'flex min-h-0 flex-1'
+                : 'flex h-[48dvh] min-h-[340px]'
+          }`}
+        >
           {/* Clean Stripe-style Tab Strip */}
           <div className="flex overflow-x-auto border-b border-[#E3E8EE] bg-[#F6F9FC] px-2 dark:border-white/10 dark:bg-[#06182C]">
             {tabs.map((tab) => {
@@ -582,14 +898,39 @@ function DapIdeApp() {
             {activeTab === 'console' && (
               <ConsolePanel
                 t={t}
+                status={status}
                 entries={consoleEntries}
                 inputMode={inputMode}
                 stdinPreFill={stdinPreFill}
+                testCases={testCases}
                 onStdinPreFillChange={handleStdinChange}
                 onSendInteractiveInput={sendStdin}
                 onClear={clearConsole}
+                onOpenTestCases={() => setActiveTab('testcases')}
                 metrics={metrics}
               />
+            )}
+            {activeTab === 'testcases' && (
+              <TestCasesPanel
+                t={t}
+                hasCode={code.trim().length > 0}
+                wasmReady={wasmReady}
+                testCases={testCases}
+                results={testCaseResults}
+                isRunning={isRunningTestCases}
+                onAddCase={handleAddTestCase}
+                onUpdateCase={handleUpdateTestCase}
+                onDuplicateCase={handleDuplicateTestCase}
+                onDeleteCase={handleDeleteTestCase}
+                onRunAll={() => void runTestCases(code, fileName, engine, testCases)}
+                onRunSingle={(tc) => void runTestCases(code, fileName, engine, [tc])}
+                onStopAll={stopAllTestCases}
+                onRunInConsole={handleRunTestCaseInConsole}
+                onDebugWithCase={handleDebugTestCase}
+              />
+            )}
+            {activeTab === 'flowchart' && (
+              <FlowchartPanel t={t} lang={lang} analysis={analysis} theme={theme} />
             )}
             {activeTab === 'debugger' && (
               <DebuggerPanel
@@ -620,8 +961,12 @@ function DapIdeApp() {
         </section>
       </main>
 
-      {/* Minimal IDE Status Footer */}
-      <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E3E8EE] bg-white px-3 py-1.5 text-[11px] text-[#697386] dark:border-white/10 dark:bg-[#0A2540] dark:text-[#7C93AB]">
+      {/* Minimal IDE Status Footer (hidden in single-pane mobile mode to maximize coding/terminal height) */}
+      <footer
+        className={`flex-wrap items-center justify-between gap-2 border-t border-[#E3E8EE] bg-white px-3 py-1.5 text-[11px] text-[#697386] lg:flex dark:border-white/10 dark:bg-[#0A2540] dark:text-[#7C93AB] ${
+          isSingleMobilePane ? 'hidden' : 'flex'
+        }`}
+      >
         <div>
           {t.footerCredits}{' '}
           <a

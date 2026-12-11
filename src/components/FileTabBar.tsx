@@ -2,11 +2,19 @@ import { useEffect, useRef, useState } from 'react'
 import { Plus, X, Pencil, Check } from 'lucide-react'
 import type { TranslationDict } from '../i18n'
 
+export interface TestCase {
+  id: string
+  name: string
+  input: string
+  expectedOutput: string
+}
+
 export interface WorkspaceFile {
   id: string
   name: string
   code: string
   stdin: string
+  testCases: TestCase[]
   breakpoints: number[]
   exampleId?: string | null
 }
@@ -157,8 +165,10 @@ export function FileTabBar({
                     onCloseTab(file.id)
                   }}
                   title={t.closeTab}
-                  className={`rounded p-0.5 text-[#697386] transition hover:bg-[#DF1B41]/10 hover:text-[#DF1B41] dark:text-[#7C93AB] ${
-                    isActive ? 'opacity-70 hover:opacity-100' : 'opacity-0 group-hover:opacity-100'
+                  className={`rounded p-1 text-[#697386] transition hover:bg-[#DF1B41]/10 hover:text-[#DF1B41] sm:p-0.5 dark:text-[#7C93AB] ${
+                    isActive
+                      ? 'opacity-80 hover:opacity-100'
+                      : 'opacity-50 sm:opacity-0 sm:group-hover:opacity-100'
                   }`}
                 >
                   <X className="h-3 w-3" />

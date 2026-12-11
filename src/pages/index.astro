@@ -7,8 +7,8 @@ import App from '../App'
   title="DAP Web — Runner, Live Debugger & Analyzer untuk Pseudocode DAP"
   description="Jalankan, debug langkah demi langkah, dan analisis kode pseudocode DAP langsung di browser tanpa instalasi. Dilengkapi terminal interaktif, visualisasi Heap & Pointer (Linked List/Stack), Token, AST, dan Bytecode VM."
 >
-  <!-- Interactive Workspace: Full viewport on desktop, natural unclipped stack on mobile -->
-  <div class="w-full lg:h-screen lg:overflow-hidden">
+  <!-- Interactive Workspace: Full viewport on desktop, adaptive dvh/stacked on mobile -->
+  <div class="w-full lg:h-[100dvh] lg:overflow-hidden">
     <App client:only="react" />
     <noscript>
       <div class="flex min-h-screen items-center justify-center bg-[#F6F9FC] p-6 text-center text-[#0A2540]">

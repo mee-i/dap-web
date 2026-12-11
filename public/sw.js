@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dap-web-offline-v1.1.0'
+const CACHE_NAME = 'dap-web-offline-v1.1.1'
 const CORE_ASSETS = ['./', './dap.wasm', './wasm_exec.js', './favicon.svg', './site.webmanifest']
 
 self.addEventListener('install', (event) => {

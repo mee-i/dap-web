@@ -15,6 +15,8 @@ import type { EditorKeyAction } from './DapEditor'
 
 interface ExtraKeysBarProps {
   t: TranslationDict
+  isKeyboardOpen?: boolean
+  floatingBottom?: number | null
   onAction: (action: EditorKeyAction, select?: boolean) => void
   onInsertText: (text: string, cursorOffset?: number) => void
 }
@@ -40,7 +42,13 @@ const DAP_SYMBOLS: QuickSymbol[] = [
   { label: ',', insert: ', ' },
 ]
 
-export function ExtraKeysBar({ t, onAction, onInsertText }: ExtraKeysBarProps) {
+export function ExtraKeysBar({
+  t,
+  isKeyboardOpen = false,
+  floatingBottom = null,
+  onAction,
+  onInsertText,
+}: ExtraKeysBarProps) {
   const [selectMode, setSelectMode] = useState(false)
   const [showSymbols, setShowSymbols] = useState(true)
 
@@ -90,13 +98,28 @@ export function ExtraKeysBar({ t, onAction, onInsertText }: ExtraKeysBarProps) {
   const keyBtnClass =
     'inline-flex h-7 min-w-[32px] shrink-0 select-none items-center justify-center rounded border border-[#E3E8EE] bg-white px-2 font-mono text-[11px] font-medium text-[#0A2540] shadow-[0_1px_0_rgba(10,37,64,0.06)] active:scale-95 active:bg-[#635BFF] active:text-white dark:border-white/15 dark:bg-[#0D2B4A] dark:text-[#E6EDF3] dark:active:bg-[#635BFF]'
 
+  const isFloating = floatingBottom !== null && floatingBottom !== undefined
+
   return (
     <div
-      className="pb-safe select-none border-t border-[#E3E8EE] bg-[#F6F9FC] dark:border-white/10 dark:bg-[#06182C]"
+      style={isFloating ? { bottom: `${floatingBottom}px` } : undefined}
+      className={`${
+        isFloating ? 'fixed inset-x-0 z-40 shadow-lg' : 'shrink-0'
+      } ${
+        isKeyboardOpen ? '' : 'pb-safe'
+      } select-none border-t border-[#E3E8EE] bg-[#F6F9FC] dark:border-white/10 dark:bg-[#06182C]`}
       onMouseDown={(e) => e.preventDefault()}
     >
-      {/* Row 1: Navigation, Tab, Home/End, PgUp/PgDn, Selection, Undo/Redo, Suggest */}
-      <div className="flex items-center gap-1 overflow-x-auto px-2 py-1.5">
+      {/* Row 1: ESC, TAB, Arrows, Home/End, PgUp/PgDn, Selection, Undo/Redo, Suggest */}
+      <div className="flex items-center gap-1 overflow-x-auto px-2 py-1">
+        <button
+          type="button"
+          onPointerDown={(e) => startRepeatableAction(e, 'escape')}
+          title="Escape"
+          className={keyBtnClass}
+        >
+          ESC
+        </button>
         <button
           type="button"
           onPointerDown={(e) => startRepeatableAction(e, 'tab')}
@@ -251,15 +274,6 @@ export function ExtraKeysBar({ t, onAction, onInsertText }: ExtraKeysBarProps) {
         >
           <Sparkles className="h-3 w-3" />
           <span>AUTO</span>
-        </button>
-
-        <button
-          type="button"
-          onPointerDown={(e) => startRepeatableAction(e, 'escape')}
-          title="Escape"
-          className={keyBtnClass}
-        >
-          ESC
         </button>
 
         <button

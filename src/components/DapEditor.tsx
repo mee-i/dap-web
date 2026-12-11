@@ -88,6 +88,7 @@ interface DapEditorProps {
   fontSize?: number
   placeholderText?: string
   onCursorChange?: (line: number, col: number) => void
+  onFocusChange?: (focused: boolean) => void
 }
 
 const setBreakpointsEffect = StateEffect.define<number[]>()
@@ -339,6 +340,7 @@ export const DapEditor = forwardRef<DapEditorHandle, DapEditorProps>(function Da
     fontSize = 13,
     placeholderText = '',
     onCursorChange,
+    onFocusChange,
   },
   ref,
 ) {
@@ -352,10 +354,12 @@ export const DapEditor = forwardRef<DapEditorHandle, DapEditorProps>(function Da
   const onChangeRef = useRef(onChange)
   const onToggleBpRef = useRef(onToggleBreakpoint)
   const onCursorRef = useRef(onCursorChange)
+  const onFocusRef = useRef(onFocusChange)
 
   onChangeRef.current = onChange
   onToggleBpRef.current = onToggleBreakpoint
   onCursorRef.current = onCursorChange
+  onFocusRef.current = onFocusChange
 
   useImperativeHandle(ref, () => ({
     jumpTo(line: number, col = 1) {
@@ -531,6 +535,9 @@ export const DapEditor = forwardRef<DapEditorHandle, DapEditorProps>(function Da
           EditorView.theme({ '&': { fontSize: `${fontSize}px` } }),
         ),
         EditorView.updateListener.of((update) => {
+          if (update.focusChanged) {
+            onFocusRef.current?.(update.view.hasFocus)
+          }
           if (update.docChanged) {
             onChangeRef.current(update.state.doc.toString())
           }

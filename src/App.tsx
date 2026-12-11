@@ -4,6 +4,7 @@ import { translations, type Language } from './i18n'
 import { DAP_EXAMPLES } from './data/examples'
 import { useDapEngine } from './hooks/useDapEngine'
 import { useTestCaseRunner } from './hooks/useTestCaseRunner'
+import { useVisualViewport } from './hooks/useVisualViewport'
 import { DapEditor, type DapEditorHandle } from './components/DapEditor'
 import { ExtraKeysBar } from './components/ExtraKeysBar'
 import { Toolbar } from './components/Toolbar'
@@ -33,7 +34,7 @@ const WORKSPACE_STORAGE_KEY = 'dap-web-workspace-v1'
 const EXTRA_KEYS_STORAGE_KEY = 'dap-web-extra-keys'
 const WORD_WRAP_STORAGE_KEY = 'dap-web-word-wrap'
 const FONT_SIZE_STORAGE_KEY = 'dap-web-font-size'
-const MOBILE_PANE_STORAGE_KEY = 'dap-web-mobile-pane'
+const MOBILE_PANE_STORAGE_KEY = 'dap-web-mobile-pane-v2'
 
 interface PersistedWorkspace {
   version: 1
@@ -192,8 +193,10 @@ function DapIdeApp() {
   const [mobilePane, setMobilePane] = useState<MobilePaneMode>(() => {
     const saved = safeGetStorage(MOBILE_PANE_STORAGE_KEY)
     if (saved === 'editor' || saved === 'output' || saved === 'split') return saved
-    return 'split'
+    return 'editor'
   })
+  const [editorFocused, setEditorFocused] = useState(false)
+  const vp = useVisualViewport()
 
   const editorRef = useRef<DapEditorHandle | null>(null)
   const workspaceRef = useRef(workspace)
@@ -643,11 +646,37 @@ function DapIdeApp() {
   ]
 
   const isSingleMobilePane = mobilePane !== 'split'
+  const lockToVisualViewport = vp.isMobile && isSingleMobilePane && vp.height !== null
+
+  useEffect(() => {
+    if (!lockToVisualViewport) return
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = prevOverflow
+    }
+  }, [lockToVisualViewport])
+  const floatExtraKeysInSplit =
+    vp.isMobile && mobilePane === 'split' && vp.isKeyboardOpen && editorFocused
+
+  const rootStyle: React.CSSProperties | undefined = lockToVisualViewport
+    ? {
+        top: `${vp.offsetTop}px`,
+        height: `${vp.height}px`,
+      }
+    : vp.isMobile && mobilePane === 'split' && vp.keyboardInset > 0
+      ? { paddingBottom: `${vp.keyboardInset}px` }
+      : undefined
 
   return (
     <div
-      className={`flex flex-col bg-[#F6F9FC] text-[#0A2540] lg:h-[100dvh] lg:overflow-hidden dark:bg-[#06182C] dark:text-white ${
-        isSingleMobilePane ? 'h-[100dvh] overflow-hidden' : 'min-h-[100dvh]'
+      style={rootStyle}
+      className={`flex flex-col bg-[#F6F9FC] text-[#0A2540] lg:static lg:h-[100dvh] lg:overflow-hidden dark:bg-[#06182C] dark:text-white ${
+        lockToVisualViewport
+          ? 'fixed inset-x-0 z-20 overflow-hidden'
+          : isSingleMobilePane
+            ? 'h-[100dvh] overflow-hidden'
+            : 'min-h-[100dvh]'
       }`}
     >
       {/* Sticky Top Chrome on Mobile (Toolbar + Mobile View Switcher) */}
@@ -725,7 +754,9 @@ function DapIdeApp() {
               ? 'hidden'
               : mobilePane === 'editor'
                 ? 'flex min-h-0 flex-1'
-                : 'flex h-[54dvh] min-h-[360px]'
+                : vp.isKeyboardOpen
+                  ? 'flex h-[52dvh] min-h-[240px]'
+                  : 'flex h-[54dvh] min-h-[340px]'
           }`}
         >
           <FileTabBar
@@ -821,13 +852,16 @@ function DapIdeApp() {
               fontSize={fontSize}
               placeholderText={t.editorPlaceholder}
               onCursorChange={(line, col) => setCursor({ line, col })}
+              onFocusChange={setEditorFocused}
             />
           </div>
 
-          {/* Mobile / Desktop Extra Keyboard Bar (Tab, Arrows, Home/End, PgUp/PgDn, DAP Symbols) */}
+          {/* Mobile / Desktop Extra Keyboard Bar (ESC, Tab, Arrows, Home/End, PgUp/PgDn, DAP Symbols) */}
           {showExtraKeys && (
             <ExtraKeysBar
               t={t}
+              isKeyboardOpen={vp.isKeyboardOpen}
+              floatingBottom={floatExtraKeysInSplit ? vp.keyboardInset : null}
               onAction={(action, select) => editorRef.current?.execAction(action, select)}
               onInsertText={(text, offset) => editorRef.current?.insertText(text, offset)}
             />
@@ -863,7 +897,9 @@ function DapIdeApp() {
               ? 'hidden'
               : mobilePane === 'output'
                 ? 'flex min-h-0 flex-1'
-                : 'flex h-[48dvh] min-h-[340px]'
+                : vp.isKeyboardOpen
+                  ? 'flex h-[48dvh] min-h-[240px]'
+                  : 'flex h-[48dvh] min-h-[340px]'
           }`}
         >
           {/* Clean Stripe-style Tab Strip */}
@@ -903,6 +939,7 @@ function DapIdeApp() {
                 inputMode={inputMode}
                 stdinPreFill={stdinPreFill}
                 testCases={testCases}
+                isKeyboardOpen={vp.isKeyboardOpen}
                 onStdinPreFillChange={handleStdinChange}
                 onSendInteractiveInput={sendStdin}
                 onClear={clearConsole}

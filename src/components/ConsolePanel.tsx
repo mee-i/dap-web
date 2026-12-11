@@ -19,6 +19,7 @@ interface ConsolePanelProps {
   inputMode: 'token' | 'line' | null
   stdinPreFill: string
   testCases: TestCase[]
+  isKeyboardOpen?: boolean
   onStdinPreFillChange: (val: string) => void
   onSendInteractiveInput: (val: string) => void
   onClear: () => void
@@ -33,6 +34,7 @@ export function ConsolePanel({
   inputMode,
   stdinPreFill,
   testCases,
+  isKeyboardOpen = false,
   onStdinPreFillChange,
   onSendInteractiveInput,
   onClear,
@@ -77,6 +79,19 @@ export function ConsolePanel({
     })
     return () => window.cancelAnimationFrame(raf)
   }, [entries, inputMode])
+
+  // Keep latest terminal output visible when mobile keyboard opens and shrinks the scroll container
+  useEffect(() => {
+    const el = terminalScrollRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => {
+      if (isAtBottomRef.current) {
+        el.scrollTop = el.scrollHeight
+      }
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
 
   // Focus input ONLY when transitioning into waiting_input, using preventScroll so mobile page never jumps
   useEffect(() => {
@@ -302,7 +317,7 @@ export function ConsolePanel({
         {isSessionActive && (
           <form
             onSubmit={handleSubmit}
-            className={`pb-safe flex items-center gap-2 border-t px-3 py-2 transition ${
+            className={`${isKeyboardOpen ? '' : 'pb-safe'} flex shrink-0 items-center gap-2 border-t px-3 py-2 transition ${
               inputMode
                 ? 'border-[#80E9FF]/35 bg-[#0D2B4A]'
                 : 'border-white/10 bg-[#081F36] opacity-75'
